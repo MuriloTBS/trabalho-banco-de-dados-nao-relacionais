@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>FastAPI Chat</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; margin: 20px; background-color: #f4f7f6; color: #333; }
+        .container { max-width: 800px; margin: auto; background: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); }
+        h1 { color: #2c3e50; text-align: center; margin-bottom: 20px; }
+        #chat-messages { border: 1px solid #ddd; height: 300px; overflow-y: auto; padding: 10px; margin-bottom: 10px; background-color: #e9ecef; border-radius: 4px; }
+        .message { margin-bottom: 8px; padding: 5px 10px; border-radius: 5px; background-color: #f0f0f0; }
+        .message.mine { text-align: right; background-color: #d1e7dd; }
+        .message .username { font-weight: bold; color: #007bff; }
+        .message .content { margin-left: 5px; }
+        input[type="text"] { width: calc(100% - 100px); padding: 10px; border: 1px solid #ccc; border-radius: 4px; margin-right: 5px; }
+        button { padding: 10px 15px; background-color: #28a745; color: white; border: none; border-radius: 4px; cursor: pointer; }
+        button:hover { background-color: #218838; }
+        .form-group { display: flex; margin-bottom: 10px; }
+        .form-group label { width: 80px; align-self: center; }
+        .form-group input { flex-grow: 1; }
+        #messageInput { flex-grow: 1; }
+        #loadMoreBtn { display: block; width: 100%; padding: 10px; background-color: #007bff; color: white; border: none; border-radius: 4px; cursor: pointer; margin-top: 10px; }
+        #loadMoreBtn:hover { background-color: #0056b3; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>FastAPI Real-time Chat</h1>
+
+        <div class="form-group">
+            <label for="usernameInput">Usuário:</label>
+            <input type="text" id="usernameInput" value="anonimo" autocomplete="off" />
+        </div>
+
+        <div id="chat-messages"></div>
+
+        <div class="form-group">
+            <input type="text" id="messageInput" autocomplete="off" placeholder="Digite sua mensagem..." />
+            <button onclick="sendMessage()">Enviar</button>
+        </div>
+        <button id="loadMoreBtn" onclick="loadMoreMessages()">Carregar Mais Antigas</button>
+    </div>
+
+    <script>
+        const usernameInput = document.getElementById("usernameInput");
+        const messageInput = document.getElementById("messageInput");
+        const chatMessages = document.getElementById("chat-messages");
+        let lastMessageId = null; // Para paginação
+
+        // Função para obter um ID de cliente aleatório
+        const clientId = Math.floor(Math.random() * 1000);
+        const ws = new WebSocket(`ws://localhost:8000/ws/${clientId}`);
+
+        ws.onmessage = function(event) {
+            const data = JSON.parse(event.data);
+            addMessageToChat(data);
+        };
+
+        async function fetchMessages(beforeId = null) {
+            let url = `/api/messages/?limit=20`;
+            if (beforeId) {
+                url += `&before_id=${beforeId}`;
+            }
+
+            try {
+                const response = await fetch(url);
+                if (!response.ok) {
+                    const errorData = await response.json();
+                    alert(`Erro ao carregar mensagens: ${errorData.detail || response.statusText}`);
+                    return [];
+                }
+                const messages = await response.json();
+                return messages.reverse(); // Mensagens mais recentes primeiro na API, inverte para exibir em ordem
+            } catch (error) {
+                console.error("Erro ao buscar mensagens:", error);
+                alert("Não foi possível conectar ao servidor para buscar mensagens.");
+                return [];
+            }
+        }
+
+        async function loadInitialMessages() {
+            const messages = await fetchMessages();
+            messages.forEach(msg => addMessageToChat(msg));
+            if (messages.length > 0) {
+                lastMessageId = messages[0].id;
+            }
+        }
+
+        async function loadMoreMessages() {
+            if (!lastMessageId) return;
+
+            const oldHeight = chatMessages.scrollHeight;
+            const messages = await fetchMessages(lastMessageId);
+
+            if (messages.length === 0) {
+                alert("Não há mais mensagens antigas para carregar.");
+                return;
+            }
+
+            messages.forEach(msg => {
+                const isAlreadyPresent = document.getElementById(`msg-${msg.id}`);
+                if (!isAlreadyPresent) {
+                    addMessageToChat(msg, true); // Adiciona no topo
+                }
+            });
+
+            // Atualiza o lastMessageId para a mensagem mais antiga recém-carregada
+            if (messages.length > 0) {
+                lastMessageId = messages[0].id; // A primeira mensagem na lista invertida é a mais antiga
+            }
+
+            // Mantém a posição de rolagem
+            chatMessages.scrollTop = chatMessages.scrollHeight - oldHeight;
+        }
+
+
+        function addMessageToChat(message, prepend = false) {
+            const div = document.createElement("div");
+            div.id = `msg-${message.id}`;
+            div.classList.add("message");
+            if (message.username === usernameInput.value) {
+                div.classList.add("mine");
+            }
+            div.innerHTML = `<span class="username">${message.username}:</span> <span class="content">${message.content}</span>`;
+            if (prepend) {
+                chatMessages.prepend(div);
+            } else {
+                chatMessages.appendChild(div);
+                chatMessages.scrollTop = chatMessages.scrollHeight; // Rola para o final
+            }
+        }
+
+        async function sendMessage() {
+            const username = usernameInput.value.trim();
+            const content = messageInput.value.trim();
+
+            if (!username) {
+                alert("Por favor, insira seu nome de usuário.");
+                return;
+            }
+            if (!content) {
+                alert("A mensagem não pode estar vazia.");
+                return;
+            }
+
+            try {
+                const response = await fetch("/api/messages/", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json"
+                    },
+                    body: JSON.stringify({ username: username, content: content })
+                });
+
+                if (!response.ok) {
+                    const errorData = await response.json();
+                    alert(`Erro ao enviar mensagem: ${errorData.detail || response.statusText}`);
+                    return;
+                }
+
+                const newMessage = await response.json();
+                // A mensagem será adicionada ao chat via WebSocket broadcast,
+                // então não precisamos adicioná-la diretamente aqui.
+                // Mas para garantir o broadcast imediato para o próprio cliente:
+                // await fetch("/broadcast_message/", { // Endpoint de teste para broadcast
+                //     method: "POST",
+                //     headers: { "Content-Type": "application/json" },
+                //     body: JSON.stringify(newMessage)
+                // });
+                messageInput.value = ""; // Limpa o input
+            } catch (error) {
+                console.error("Erro ao enviar mensagem:", error);
+                alert("Não foi possível conectar ao servidor para enviar a mensagem.");
+            }
+        }
+
+        messageInput.addEventListener("keypress", function(event) {
+            if (event.key === "Enter") {
+                sendMessage();
+            }
+        });
+
+        // Carrega mensagens iniciais ao carregar a página
+        window.onload = loadInitialMessages;
+    </script>
+</body>
+</html>
